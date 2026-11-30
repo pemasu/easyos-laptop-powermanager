@@ -2,14 +2,14 @@ Easy Laptop power manager — battery power modes for EasyOS (X11, GTK2)
 ====================================================
 
 Modes
-  Extreme Flight Mode : rfkill block all, fewer CPU threads, CPU speed cap,
+  Flight Mode         : rfkill block all, wireless devices off
                         dim screen, device power saving, powertop --auto-tune
-  Power Save Mode     : same savings, you choose the radios:
-                        keep all / Wi-Fi off / Bluetooth off / both / all (rfkill all)
+  Power Save Mode     : You can choose wireless options and all other
+                        Keep all / Wi-Fi off / Bluetooth off / 
   Restore normal      : puts back every saved value, CPUs and radios on
                         (powertop changes are undone by a reboot)
   Preview             : shows what would change, changes nothing
-  Status              : CPU, battery and power draw
+  Status              : CPU, battery and power draw info
   
 CPU frequency scaling
 ---------------------
