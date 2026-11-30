@@ -1,6 +1,6 @@
 /*
  * Easy Laptop power manager 0.2 — power modes for EasyOS (X11 / GTK2)
- * Extreme Flight Mode and Power Save Mode, built on an embedded bash engine.
+ * Flight Mode and Power Save Mode, built on an embedded bash engine.
  * Runs as root (EasyOS default). Build: make
  */
 #include <gtk/gtk.h>
@@ -213,7 +213,7 @@ static gchar **build_env(void)
     gboolean flight = gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(A.rb_flight));
     gchar **e = g_get_environ();
     e = env_set(e, "VPOWER_SELF", "vpower");
-    e = env_set(e, "MODE_NAME", flight ? "Extreme Flight Mode" : "Power Save Mode");
+    e = env_set(e, "MODE_NAME", flight ? "Flight Mode" : "Power Save Mode");
     int cores = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(A.sp_cores));
     e = env_seti(e, "KEEP_CORES", cores >= A.ncpu ? 0 : cores);
     e = env_seti(e, "MAX_FREQ_PERCENT", gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(A.sp_freq)));
@@ -249,14 +249,14 @@ static void on_mode(GtkToggleButton *b, gpointer unused)
     (void)b;
     gtk_widget_set_sensitive(A.radio_row, !flight);
     if (flight) {
-        gtk_combo_box_set_active(GTK_COMBO_BOX(A.cb_radio), RADIO_ALL);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_cores), A.ncpu > 2 ? 2 : 1);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_freq), 70);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_bright), 25);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(A.cb_radio), RADIO_ALL);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_cores), A.ncpu);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_freq), 80);
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_bright), 40);
     } else {
         gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_cores), A.ncpu);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_freq), 30);
-        gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_bright), 70);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_freq), 100);
+        gtk_spin_button_set_value(GTK_SPIN_BUTTON(A.sp_bright), 80);
     }
 }
 
@@ -500,12 +500,12 @@ int main(int argc, char **argv)
     GtkWidget *mb = gtk_vbox_new(FALSE, 2);
     gtk_container_set_border_width(GTK_CONTAINER(mb), 6);
     gtk_container_add(GTK_CONTAINER(fm), mb);
-    A.rb_flight = gtk_radio_button_new_with_mnemonic(NULL,
-        "_Extreme Flight Mode — all radios off (rfkill block all), maximum saving");
-    A.rb_save = gtk_radio_button_new_with_mnemonic_from_widget(GTK_RADIO_BUTTON(A.rb_flight),
+    A.rb_save = gtk_radio_button_new_with_mnemonic(NULL,
         "_Power Save Mode — choose options freely");
-    gtk_box_pack_start(GTK_BOX(mb), A.rb_flight, FALSE, FALSE, 0);
+    A.rb_flight = gtk_radio_button_new_with_mnemonic_from_widget(GTK_RADIO_BUTTON(A.rb_save),
+        "_Flight Mode — all radios off (rfkill block all), maximum saving");
     gtk_box_pack_start(GTK_BOX(mb), A.rb_save, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(mb), A.rb_flight, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(vb), fm, FALSE, FALSE, 0);
 
     /* options */
@@ -530,7 +530,7 @@ int main(int argc, char **argv)
     gtk_combo_box_append_text(GTK_COMBO_BOX(A.cb_radio), "Bluetooth off");
     gtk_combo_box_append_text(GTK_COMBO_BOX(A.cb_radio), "Wi-Fi and Bluetooth off");
     gtk_combo_box_append_text(GTK_COMBO_BOX(A.cb_radio), "All radios off (rfkill all)");
-    gtk_combo_box_set_active(GTK_COMBO_BOX(A.cb_radio), RADIO_ALL);
+    gtk_combo_box_set_active(GTK_COMBO_BOX(A.cb_radio), RADIO_NONE);
     A.radio_row = gtk_hbox_new(FALSE, 0);
     gtk_box_pack_start(GTK_BOX(A.radio_row), A.cb_radio, FALSE, FALSE, 0);
     gtk_table_attach(GTK_TABLE(t), rl, 0, 1, 4, 5, GTK_FILL, 0, 4, 3);
