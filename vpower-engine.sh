@@ -190,7 +190,7 @@ check_conflicts() {
 
 # ---------------------------------------------------------------- apply
 apply_platform() {
-  section "Power profile"
+  # No own section: show_platform_driver reports the resulting state.
   local cur
   if have powerprofilesctl && cur=$(powerprofilesctl get 2>/dev/null); then
     if [ "$cur" != power-saver ]; then
@@ -198,7 +198,6 @@ apply_platform() {
       elif powerprofilesctl set power-saver 2>/dev/null; then remember "ppd:" "$cur"
       else warn "powerprofilesctl failed"; return; fi
     fi
-    ok "System power profile: power-saver"
     return
   fi
   if [ -e /sys/firmware/acpi/platform_profile ]; then
@@ -206,11 +205,110 @@ apply_platform() {
     choices=" $(cat /sys/firmware/acpi/platform_profile_choices 2>/dev/null) "
     for p in low-power quiet cool; do
       case "$choices" in
-        *" $p "*) set_val /sys/firmware/acpi/platform_profile "$p" && ok "Firmware profile: $p"; return ;;
+        *" $p "*) set_val /sys/firmware/acpi/platform_profile "$p"; return ;;
       esac
     done
   fi
-  skip "No power profile service or firmware profile found"
+}
+
+# Read-only: which vendor platform driver is bound, and what its
+# current settings are. Nothing here changes anything.
+show_platform_driver() {
+  section "Platform driver"
+  local found=0 drv dev attr name val
+  for drv in ideapad_acpi thinkpad_acpi dell_laptop hp_wmi asus_nb_wmi \
+             samsung_laptop sony_laptop toshiba_acpi lg_laptop \
+             acer_wmi msi_ec system76_acpi framework_laptop; do
+    [ -d "/sys/bus/platform/drivers/$drv" ] || continue
+    for dev in /sys/bus/platform/drivers/$drv/*; do
+      [ -L "$dev" ] || continue
+      case "${dev##*/}" in *:*) ;; *) continue ;; esac  # device, not the module link
+      found=1
+      ok "Platform driver in use: $drv"
+      if [ -r /sys/firmware/acpi/platform_profile ]; then
+        ok "  platform_profile: $(cat /sys/firmware/acpi/platform_profile 2>/dev/null) (choices: $(cat /sys/firmware/acpi/platform_profile_choices 2>/dev/null))"
+      fi
+      for attr in "$dev"/*; do
+        name=${attr##*/}
+        case "$name" in
+          uevent|modalias|power|subsystem|driver|driver_override|firmware_node|physical_node|hwmon*|input|leds|rfkill*) continue ;;
+        esac
+        [ -f "$attr" ] && [ -r "$attr" ] || continue
+        val=$(cat "$attr" 2>/dev/null | head -c 80 | tr '\n' ' ')
+        val=${val% }
+        case "$name:$val" in
+          camera_power:1) val="on (1)" ;;
+          camera_power:0) val="off (0)" ;;
+          conservation_mode:1) val="on, battery charge limited (1)" ;;
+          conservation_mode:0) val="off, full charge (0)" ;;
+          fn_lock:1) val="on (1)" ;;
+          fn_lock:0) val="off (0)" ;;
+          usb_charging:1) val="on (1)" ;;
+          usb_charging:0) val="off (0)" ;;
+          touchpad:1) val="on (1)" ;;
+          touchpad:0) val="off (0)" ;;
+        esac
+        if [ "$name" = fan_mode ]; then
+          case "$val" in
+            0|133) val="super silent ($val)" ;;
+            1) val="standard ($val)" ;;
+            2) val="dust cleaning ($val)" ;;
+            4) val="efficient thermal dissipation ($val)" ;;
+          esac
+        fi
+        [ -n "$val" ] && ok "  $name: $val"
+      done
+    done
+  done
+  local bl
+  for bl in /sys/class/backlight/*; do
+    [ -d "$bl" ] || continue
+    found=1
+    local cur max
+    cur=$(cat "$bl/brightness" 2>/dev/null); max=$(cat "$bl/max_brightness" 2>/dev/null)
+    if [ -n "$cur" ] && [ -n "$max" ] && [ "$max" -gt 0 ] 2>/dev/null; then
+      ok "  backlight (${bl##*/}): $((cur * 100 / max))%"
+    fi
+  done
+  local led bat
+  for led in /sys/class/leds/*kbd* /sys/class/leds/*keyboard*; do
+    [ -d "$led" ] || continue
+    found=1
+    ok "  keyboard backlight (${led##*/}): $(cat "$led/brightness" 2>/dev/null) / $(cat "$led/max_brightness" 2>/dev/null)"
+  done
+  for bat in /sys/class/power_supply/BAT*; do
+    [ -d "$bat" ] || continue
+    if [ -r "$bat/charge_control_end_threshold" ]; then
+      found=1
+      ok "  battery charge limit (${bat##*/}): start $(cat "$bat/charge_control_start_threshold" 2>/dev/null || echo -)% end $(cat "$bat/charge_control_end_threshold" 2>/dev/null)%"
+    fi
+  done
+  local tz temp
+  for tz in /sys/class/thermal/thermal_zone*; do
+    [ -r "$tz/temp" ] || continue
+    temp=$(cat "$tz/temp" 2>/dev/null)
+    case "$temp" in ''|*[!0-9-]*) continue ;; esac
+    found=1
+    ok "  temperature ($(cat "$tz/type" 2>/dev/null || echo ${tz##*/})): $((temp / 1000)) C"
+  done
+  local hw tin label
+  for hw in /sys/class/hwmon/hwmon*; do
+    [ -r "$hw/name" ] || continue
+    for tin in "$hw"/temp*_input; do
+      [ -r "$tin" ] || continue
+      temp=$(cat "$tin" 2>/dev/null)
+      case "$temp" in ''|*[!0-9-]*) continue ;; esac
+      label=$(cat "${tin%_input}_label" 2>/dev/null)
+      found=1
+      ok "  temperature ($(cat "$hw/name")${label:+ $label}): $((temp / 1000)) C"
+    done
+  done
+  if [ "$found" = 1 ]; then
+    skip "Platform driver listing is for information only, showing the settings of the platform driver found."
+    skip "To change these settings, install the Laptop Settings pet from the EasyOS forum."
+  else
+    skip "No known vendor platform driver found"
+  fi
 }
 
 apply_cpu() {
@@ -537,6 +635,7 @@ show_status() {
   show_battery
   section "Saved settings"
   if [ -f "$STATE_FILE" ]; then ok "Power saving ON — press Restore to undo"; else skip "off"; fi
+  show_platform_driver
 }
 
 do_restore() {
@@ -592,6 +691,7 @@ case "$MODE" in
     [ "$RUN_POWERTOP" = 1 ] && apply_powertop
     section "Battery"
     show_battery
+    show_platform_driver
     printf '\nDone. Power readings settle after a minute: %s --status\n' "$SELF"
     printf 'Back to normal: press Restore\n'
     ;;
