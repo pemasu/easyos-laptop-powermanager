@@ -12,13 +12,13 @@ DESKTOP  = Easy-laptop-power-manager.desktop
 # ready for dir2pet:
 #
 #   make            # build in devx
-#   make install    # stage into ./easyos-laptop-powermanager-0.5
-#   dir2pet easyos-laptop-powermanager-0.5
+#   make install    # stage into ./easyos-laptop-powermanager-0.6
+#   dir2pet easyos-laptop-powermanager-0.6
 #
 # Then install the .pet in the main EasyOS system and test there.
 # To install directly into a running system instead, use:
 #   make install DESTDIR=/
-PKGDIR  ?= easyos-laptop-powermanager-0.5
+PKGDIR  ?= easyos-laptop-powermanager-0.6
 DESTDIR ?= $(PKGDIR)
 
 vpower: vpower.c engine.h
