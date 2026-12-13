@@ -8,8 +8,11 @@
 # Behaviour:
 #   start   Load the saved governor (and energy preference, if saved)
 #           regardless of the scheduling driver (intel_pstate,
-#           amd-pstate-epp, acpi-cpufreq, ...). If nothing is saved,
-#           fall back to powersave + power, as before.
+#           amd-pstate-epp, acpi-cpufreq, ...). If /etc/cpufreq.conf
+#           does not exist, behave like the original EasyOS script:
+#           acpi-cpufreq + ondemand. On amd-pstate/intel_pstate,
+#           where ondemand does not exist, the nearest equivalent
+#           is powersave governor + balance_performance preference.
 #   save    Detect the currently chosen governor and energy preference
 #           and write them to the config file for the next reboot.
 #           Run this after changing the governor, or let the power
@@ -20,6 +23,11 @@
 #   GOVERNOR=powersave
 #   EPP=power
 #   UP_THRESHOLD=80   (ondemand only, written by wcpufreq)
+#   POWERTOP=1        (optional, explicit opt-in only: run
+#                      powertop --auto-tune at boot. Without this
+#                      line powertop never runs at boot; choosing a
+#                      governor in wcpufreq or the power manager is
+#                      not consent to powertop.)
 
 CONF="/etc/cpufreq.conf"
 CPU0="/sys/devices/system/cpu/cpu0/cpufreq"
@@ -67,9 +75,43 @@ save_settings() {
  echo "Saved governor '$gov'${epp:+ and energy preference '$epp'} to $CONF"
 }
 
+# No config file: original EasyOS behaviour.
+# acpi-cpufreq -> ondemand, as the original script did.
+# amd-pstate/intel_pstate -> powersave + balance_performance,
+# the nearest equivalent to ondemand on those drivers.
+apply_default_settings() {
+ drv=$(cat "$CPU0/scaling_driver" 2>/dev/null)
+ case "$drv" in
+  amd-pstate|amd-pstate-epp|intel_pstate|intel_cpufreq)
+   for CPU_DIR in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
+    [ -d "$CPU_DIR" ] || continue
+    [ -w "$CPU_DIR/scaling_governor" ] && echo powersave > "$CPU_DIR/scaling_governor" 2>/dev/null
+    if in_list balance_performance "$CPU_DIR/energy_performance_available_preferences"; then
+     [ -w "$CPU_DIR/energy_performance_preference" ] && echo balance_performance > "$CPU_DIR/energy_performance_preference" 2>/dev/null
+    fi
+   done
+   ;;
+  *)
+   # Original sequence: load acpi-cpufreq, then cpufreq_ondemand,
+   # then set ondemand. If either module fails, do nothing.
+   if modprobe acpi-cpufreq 2>/dev/null; then
+    if modprobe cpufreq_ondemand 2>/dev/null; then
+     for CPU_DIR in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
+      [ -w "$CPU_DIR/scaling_governor" ] && echo ondemand > "$CPU_DIR/scaling_governor" 2>/dev/null
+     done
+    else
+     rmmod acpi-cpufreq 2>/dev/null
+    fi
+   fi
+   ;;
+ esac
+}
+
 apply_cpufreq_settings() {
- gov="powersave"
- epp="power"
+ [ -r "$CONF" ] || return 0
+ gov=""
+ epp=""
+ saved_up=""
  if [ -r "$CONF" ]; then
   saved_gov=$(sed -n 's/^GOVERNOR=//p' "$CONF" | head -n 1)
   saved_epp=$(sed -n 's/^EPP=//p' "$CONF" | head -n 1)
@@ -86,14 +128,22 @@ apply_cpufreq_settings() {
   saved_up=$(sed -n 's/^UP_THRESHOLD=//p' "$CONF" | head -n 1)
  fi
 
+ # A config file without a usable GOVERNOR line (for example only
+ # UP_THRESHOLD= or POWERTOP=1) still gets the original default
+ # governor; any saved EPP/up_threshold is applied on top below.
+ if [ -z "$gov" ]; then
+  apply_default_settings
+  gov=$(cat "$CPU0/scaling_governor" 2>/dev/null)
+ fi
+
  for CPU_DIR in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
   [ -d "$CPU_DIR" ] || continue
 
-  if [ -w "$CPU_DIR/scaling_governor" ]; then
+  if [ -n "$gov" ] && [ -w "$CPU_DIR/scaling_governor" ]; then
    echo "$gov" > "$CPU_DIR/scaling_governor" 2>/dev/null
   fi
 
-  if [ -w "$CPU_DIR/energy_performance_preference" ]; then
+  if [ -n "$epp" ] && [ -w "$CPU_DIR/energy_performance_preference" ]; then
    echo "$epp" > "$CPU_DIR/energy_performance_preference" 2>/dev/null
   fi
  done
@@ -108,6 +158,11 @@ apply_cpufreq_settings() {
 }
 
 run_autotune() {
+ # Powertop changes many device settings, so at boot it runs only
+ # on explicit opt-in: a POWERTOP=1 line in the config file.
+ # Merely having a config file (a governor choice made in wcpufreq
+ # or the power manager) does not enable it.
+ grep -q '^POWERTOP=1$' "$CONF" 2>/dev/null || return 0
  if command -v powertop >/dev/null 2>&1; then
   powertop --auto-tune >/dev/null 2>&1
  elif command -v powerto >/dev/null 2>&1; then
@@ -117,9 +172,14 @@ run_autotune() {
 
 case "$1" in
  start)
-  ensure_cpufreq_driver
-  apply_cpufreq_settings
-  run_autotune
+  if [ -r "$CONF" ]; then
+   ensure_cpufreq_driver
+   apply_cpufreq_settings
+   run_autotune
+  else
+   # No choice made yet: original EasyOS behaviour, no powertop.
+   apply_default_settings
+  fi
   ;;
  save)
   ensure_cpufreq_driver
