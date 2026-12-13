@@ -1,4 +1,4 @@
-Easy Laptop power manager 0.4 — battery power modes for EasyOS (X11, GTK2)
+Easy Laptop power manager 0.5 — battery power modes for EasyOS (X11, GTK2)
 =========================================================================
 
 A small power management tool for laptops running EasyOS. Runs as root,
@@ -35,8 +35,15 @@ the selected governor and preference; Restore normal may change them.
 The chosen governor and preference are saved to /etc/cpufreq.conf.
 The included start_cpu_freq loads them at boot, whichever scheduling
 driver is in use, as long as that driver offers them; with nothing
-saved it falls back to powersave + power, as the original EasyOS
-script did. make install does not replace the boot script; it only stages
+saved (no /etc/cpufreq.conf) it behaves like the original
+EasyOS script: acpi-cpufreq + ondemand, or on amd-pstate/
+intel_pstate the nearest equivalent, powersave +
+balance_performance. Powertop --auto-tune does not run at boot
+unless the user explicitly opts in with a POWERTOP=1 line in
+/etc/cpufreq.conf; choosing a governor in this tool or in
+wcpufreq does not enable it. (The "Run powertop --auto-tune"
+checkbox above is one-time, for Apply only.)
+make install does not replace the boot script; it only stages
 a copy in the .pet at /usr/share/easy-laptop-power-manager/start_cpu_freq,
 so the file is available on the main side after installing the .pet there
 (the source folder stays in the devx container). To make the choice
@@ -62,11 +69,11 @@ Build in EasyOS (load the devx SFS first, switch to the devx container)
 -----------------------------------------------------------------------
   make test       # optional: EPP visibility and engine tests
   make
-  make install    # uses DESTDIR and places files into ./easyos-laptop-powermanager-0.4
+  make install    # uses DESTDIR and places files into ./easyos-laptop-powermanager-0.5
                   # (usr/sbin/vpower, .desktop, icon) - does NOT install
                   # into the running system, because installation does not
                   # carry over from the devx container to the main side
-  dir2pet easyos-laptop-powermanager-0.4
+  dir2pet easyos-laptop-powermanager-0.5
                   # then install the .pet in the main side of EasyOS system;
                   # menu entry: System > Easy Laptop power manager
 
