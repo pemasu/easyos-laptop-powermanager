@@ -268,9 +268,38 @@ static void on_mode(GtkToggleButton *b, gpointer unused)
     }
 }
 
+static gboolean save_cpufreq_conf(const gchar *gov, const gchar *epp,
+                                  const gchar *up, int powertop);
+
+/* Powertop ticked + Apply: ask whether it should also run at boot.
+   Yes writes the explicit POWERTOP=1 opt-in, No removes it, so
+   powertop never runs at boot unless the user said so here. */
+static void ask_powertop_at_boot(void)
+{
+    GtkWidget *d = gtk_message_dialog_new(
+        GTK_WINDOW(A.win), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
+        GTK_BUTTONS_YES_NO,
+        "Run powertop --auto-tune also at boot?\n\n"
+        "Yes: powertop runs at every boot (POWERTOP=1 in "
+        "/etc/cpufreq.conf).\n"
+        "No: powertop runs only now, when you Apply.");
+    gint r = gtk_dialog_run(GTK_DIALOG(d));
+    gtk_widget_destroy(d);
+    if (save_cpufreq_conf(NULL, NULL, NULL, r == GTK_RESPONSE_YES ? 1 : 0))
+        log_append(r == GTK_RESPONSE_YES
+            ? "Powertop will also run at boot (POWERTOP=1).\n"
+            : "Powertop will not run at boot.\n");
+}
+
 static void on_apply(GtkButton *b, gpointer dry)
 {
     (void)b;
+    if (!dry) {
+        if (gtk_toggle_button_get_active(GTK_TOGGLE_BUTTON(A.ck_powertop)))
+            ask_powertop_at_boot();
+        else if (save_cpufreq_conf(NULL, NULL, NULL, 0))
+            log_append("Powertop will not run at boot.\n");
+    }
     gchar **e = build_env();
     run_engine(dry ? "--dry-run" : NULL, e);
     g_strfreev(e);
@@ -482,7 +511,7 @@ static int write_all(const char *pattern, const char *val)
    preserved: choosing a governor here must not silently drop them,
    and must not enable powertop either. */
 static gboolean save_cpufreq_conf(const gchar *gov, const gchar *epp,
-                                  const gchar *up)
+                                  const gchar *up, int powertop)
 {
     gchar *old = NULL, *saved_gov = NULL, *saved_epp = NULL;
     gchar *saved_up = NULL, *saved_powertop = NULL;
@@ -504,7 +533,9 @@ static gboolean save_cpufreq_conf(const gchar *gov, const gchar *epp,
     if (use_gov && *use_gov) g_string_append_printf(conf, "GOVERNOR=%s\n", use_gov);
     if (use_epp && *use_epp) g_string_append_printf(conf, "EPP=%s\n", use_epp);
     if (use_up && *use_up) g_string_append_printf(conf, "UP_THRESHOLD=%s\n", use_up);
-    if (saved_powertop && *saved_powertop)
+    if (powertop == 1)
+        g_string_append(conf, "POWERTOP=1\n");
+    else if (powertop < 0 && saved_powertop && *saved_powertop)
         g_string_append_printf(conf, "POWERTOP=%s\n", saved_powertop);
     gboolean ok = g_file_set_contents("/etc/cpufreq.conf",
                                       conf->str, -1, NULL);
@@ -544,7 +575,7 @@ static void on_set_governor(GtkButton *b, gpointer unused)
         g_snprintf(upbuf, sizeof upbuf, "%d", up_vals[i]);
         up = upbuf;
     }
-    if (n && save_cpufreq_conf(g, NULL, up))
+    if (n && save_cpufreq_conf(g, NULL, up, -1))
         log_append("Governor saved for the next reboot (/etc/cpufreq.conf).\n");
     g_free(g);
     cpufreq_refresh();
@@ -569,7 +600,7 @@ static void on_set_epp(GtkButton *b, gpointer unused)
     log_append(msg); g_free(msg);
     if (n) {
         log_append("Apply keeps this preference. Restore normal may change it.\n");
-        if (save_cpufreq_conf(NULL, p, NULL))
+        if (save_cpufreq_conf(NULL, p, NULL, -1))
             log_append("Preference saved for the next reboot (/etc/cpufreq.conf).\n");
     }
     g_free(p);
@@ -700,7 +731,28 @@ int main(int argc, char **argv)
     gtk_table_attach(GTK_TABLE(t), A.radio_row, 1, 3, 4, 5, GTK_FILL, 0, 4, 3);
 
     A.ck_powertop = gtk_check_button_new_with_label("Run powertop --auto-tune");
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(A.ck_powertop), TRUE);
+    /* Ticked only if POWERTOP=1 is saved in /etc/cpufreq.conf, so
+       the checkbox shows the real boot state; otherwise unticked. */
+    {   gchar *conf = NULL;
+        gboolean boot_powertop = FALSE;
+        if (g_file_get_contents("/etc/cpufreq.conf", &conf, NULL, NULL) && conf) {
+            gchar **lines = g_strsplit(conf, "\n", -1);
+            for (gchar **l = lines; *l; l++)
+                if (!strcmp(*l, "POWERTOP=1")) boot_powertop = TRUE;
+            g_strfreev(lines);
+        }
+        g_free(conf);
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(A.ck_powertop),
+                                     boot_powertop);
+    }
+    if (!g_file_test("/sbin/powertop", G_FILE_TEST_IS_EXECUTABLE) &&
+        !g_file_test("/usr/sbin/powertop", G_FILE_TEST_IS_EXECUTABLE)) {
+        gtk_widget_set_sensitive(A.ck_powertop, FALSE);
+        gtk_button_set_label(GTK_BUTTON(A.ck_powertop),
+            "Run powertop --auto-tune (powertop not installed)");
+        gtk_widget_set_tooltip_text(A.ck_powertop,
+            "powertop is not installed (/sbin/powertop not found)");
+    }
     gtk_table_attach(GTK_TABLE(t), A.ck_powertop, 0, 3, 5, 6, GTK_FILL, 0, 4, 3);
     gtk_box_pack_start(GTK_BOX(vb), fo, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(vb), build_cpufreq_frame(), FALSE, FALSE, 0);

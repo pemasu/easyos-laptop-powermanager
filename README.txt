@@ -34,15 +34,18 @@ the selected governor and preference; Restore normal may change them.
 
 The chosen governor and preference are saved to /etc/cpufreq.conf.
 The included start_cpu_freq loads them at boot, whichever scheduling
-driver is in use, as long as that driver offers them; with nothing
+driver is in use, as long as that driver offers them (it loads the
+saved governor's kernel module first, e.g. cpufreq_powersave, since a
+modular kernel lists only already-loaded governors at boot); with nothing
 saved (no /etc/cpufreq.conf) it behaves like the original
 EasyOS script: acpi-cpufreq + ondemand, or on amd-pstate/
 intel_pstate the nearest equivalent, powersave +
 balance_performance. Powertop --auto-tune does not run at boot
-unless the user explicitly opts in with a POWERTOP=1 line in
+unless the user explicitly opts in with a POWERTOP=1 line (the power manager asks about this when powertop is ticked and Applied; the checkbox shows the saved POWERTOP=1 boot state and is unticked otherwise and greyed out if /sbin/powertop is not installed) in
 /etc/cpufreq.conf; choosing a governor in this tool or in
-wcpufreq does not enable it. (The "Run powertop --auto-tune"
-checkbox above is one-time, for Apply only.)
+wcpufreq does not enable it. Unticking the checkbox and pressing
+Apply removes the POWERTOP=1 line, so powertop then runs neither
+at boot nor on Apply.
 make install does not replace the boot script; it only stages
 a copy in the .pet at /usr/share/easy-laptop-power-manager/start_cpu_freq,
 so the file is available on the main side after installing the .pet there

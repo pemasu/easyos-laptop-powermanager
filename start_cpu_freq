@@ -54,6 +54,20 @@ ensure_cpufreq_driver() {
  fi
 }
 
+# On modular kernels (acpi-cpufreq) scaling_available_governors lists
+# only governors whose module is already loaded. At boot the saved
+# governor's module may not be loaded yet (for example
+# cpufreq_powersave), so the saved governor would look unavailable
+# and the original ondemand default would take over instead. Load
+# the module first, like the power manager GUI does. Whitelist only:
+# the config value never reaches modprobe unchecked.
+load_saved_governor_module() {
+ case "$1" in
+  powersave|ondemand|performance|conservative|userspace|schedutil)
+   modprobe -q "cpufreq_$1" 2>/dev/null ;;
+ esac
+}
+
 # Is $1 in the space-separated list in file $2?
 in_list() {
  [ -r "$2" ] || return 1
@@ -118,7 +132,9 @@ apply_cpufreq_settings() {
   # Use the saved governor only if this driver actually offers it.
   # This makes the script work with any scheduling driver:
   # intel_pstate offers performance/powersave, amd-pstate-epp and
-  # acpi-cpufreq offer their own lists.
+  # acpi-cpufreq offer their own lists. Load its module first, or a
+  # modular kernel may not list it yet at boot (see above).
+  [ -n "$saved_gov" ] && load_saved_governor_module "$saved_gov"
   if [ -n "$saved_gov" ] && in_list "$saved_gov" "$CPU0/scaling_available_governors"; then
    gov="$saved_gov"
   fi
