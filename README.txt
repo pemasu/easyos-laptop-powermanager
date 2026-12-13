@@ -1,4 +1,4 @@
-Easy Laptop power manager 0.5 — battery power modes for EasyOS (X11, GTK2)
+Easy Laptop power manager 0.6 — battery power modes for EasyOS (X11, GTK2)
 =========================================================================
 
 A small power management tool for laptops running EasyOS. Runs as root,
@@ -72,11 +72,11 @@ Build in EasyOS (load the devx SFS first, switch to the devx container)
 -----------------------------------------------------------------------
   make test       # optional: EPP visibility and engine tests
   make
-  make install    # uses DESTDIR and places files into ./easyos-laptop-powermanager-0.5
+  make install    # uses DESTDIR and places files into ./easyos-laptop-powermanager-0.6
                   # (usr/sbin/vpower, .desktop, icon) - does NOT install
                   # into the running system, because installation does not
                   # carry over from the devx container to the main side
-  dir2pet easyos-laptop-powermanager-0.5
+  dir2pet easyos-laptop-powermanager-0.6
                   # then install the .pet in the main side of EasyOS system;
                   # menu entry: System > Easy Laptop power manager
 
