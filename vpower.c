@@ -475,29 +475,42 @@ static int write_all(const char *pattern, const char *val)
 
 /* Remember the governor / energy preference for the next reboot:
    start_cpu_freq loads GOVERNOR and EPP from /etc/cpufreq.conf
-   at boot, whichever scheduling driver is in use. Pass NULL for the
-   value that is not changing; the saved line for it is kept. */
-static gboolean save_cpufreq_conf(const gchar *gov, const gchar *epp)
+   at boot, whichever scheduling driver is in use. Pass NULL for a
+   value that is not changing; the saved line for it is kept.
+   UP_THRESHOLD (wcpufreq / ondemand responsiveness) and POWERTOP
+   (explicit powertop --auto-tune opt-in at boot) lines are always
+   preserved: choosing a governor here must not silently drop them,
+   and must not enable powertop either. */
+static gboolean save_cpufreq_conf(const gchar *gov, const gchar *epp,
+                                  const gchar *up)
 {
     gchar *old = NULL, *saved_gov = NULL, *saved_epp = NULL;
+    gchar *saved_up = NULL, *saved_powertop = NULL;
     if (g_file_get_contents("/etc/cpufreq.conf", &old, NULL, NULL) && old) {
         gchar **lines = g_strsplit(old, "\n", -1);
         for (gchar **l = lines; *l; l++) {
             if (g_str_has_prefix(*l, "GOVERNOR=")) saved_gov = g_strdup(*l + 9);
             else if (g_str_has_prefix(*l, "EPP=")) saved_epp = g_strdup(*l + 4);
+            else if (g_str_has_prefix(*l, "UP_THRESHOLD=")) saved_up = g_strdup(*l + 13);
+            else if (g_str_has_prefix(*l, "POWERTOP=")) saved_powertop = g_strdup(*l + 9);
         }
         g_strfreev(lines);
     }
     const gchar *use_gov = gov ? gov : saved_gov;
     const gchar *use_epp = epp ? epp : saved_epp;
+    const gchar *use_up = up ? up : saved_up;
     GString *conf = g_string_new(
         "# Written by Easy Laptop power manager - loaded at boot by start_cpu_freq\n");
     if (use_gov && *use_gov) g_string_append_printf(conf, "GOVERNOR=%s\n", use_gov);
     if (use_epp && *use_epp) g_string_append_printf(conf, "EPP=%s\n", use_epp);
+    if (use_up && *use_up) g_string_append_printf(conf, "UP_THRESHOLD=%s\n", use_up);
+    if (saved_powertop && *saved_powertop)
+        g_string_append_printf(conf, "POWERTOP=%s\n", saved_powertop);
     gboolean ok = g_file_set_contents("/etc/cpufreq.conf",
                                       conf->str, -1, NULL);
     g_string_free(conf, TRUE);
-    g_free(saved_gov); g_free(saved_epp); g_free(old);
+    g_free(saved_gov); g_free(saved_epp); g_free(saved_up);
+    g_free(saved_powertop); g_free(old);
     return ok;
 }
 
@@ -523,7 +536,15 @@ static void on_set_governor(GtkButton *b, gpointer unused)
         log_append(msg); g_free(msg);
     }
     log_append("Apply keeps this governor. Restore normal may change it.\n");
-    if (n && save_cpufreq_conf(g, NULL))
+    const gchar *up = NULL;
+    gchar upbuf[8] = "";
+    if (!strcmp(g, "ondemand")) {
+        int i = gtk_combo_box_get_active(GTK_COMBO_BOX(g_cb_up));
+        if (i < 0) i = 1;
+        g_snprintf(upbuf, sizeof upbuf, "%d", up_vals[i]);
+        up = upbuf;
+    }
+    if (n && save_cpufreq_conf(g, NULL, up))
         log_append("Governor saved for the next reboot (/etc/cpufreq.conf).\n");
     g_free(g);
     cpufreq_refresh();
@@ -548,7 +569,7 @@ static void on_set_epp(GtkButton *b, gpointer unused)
     log_append(msg); g_free(msg);
     if (n) {
         log_append("Apply keeps this preference. Restore normal may change it.\n");
-        if (save_cpufreq_conf(NULL, p))
+        if (save_cpufreq_conf(NULL, p, NULL))
             log_append("Preference saved for the next reboot (/etc/cpufreq.conf).\n");
     }
     g_free(p);
