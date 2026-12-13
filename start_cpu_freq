@@ -1,143 +1,61 @@
 #!/bin/sh
-# start_cpu_freq - EasyOS CPU frequency scaling at boot
-#
-# Based on the original Puppy/EasyOS start_cpu_freq script (Barry Kauler,
-# from http://murga-linux.com/puppy/viewtopic.php?t=55417&start=15,
-# with additions by pakt and rerwin).
-#
-# Behaviour:
-#   start   Load the saved governor (and energy preference, if saved)
-#           regardless of the scheduling driver (intel_pstate,
-#           amd-pstate-epp, acpi-cpufreq, ...). If nothing is saved,
-#           fall back to powersave + power, as before.
-#   save    Detect the currently chosen governor and energy preference
-#           and write them to the config file for the next reboot.
-#           Run this after changing the governor, or let the power
-#           manager write the same config file.
-#   status  Show driver, governor and energy preference.
-#
-# Config file: /etc/cpufreq.conf
-#   GOVERNOR=powersave
-#   EPP=power
-#   UP_THRESHOLD=80   (ondemand only, written by wcpufreq)
+#BK got this from http://murga-linux.com/puppy/viewtopic.php?t=55417&start=15
+# but added test for /proc/acpi, bios-date, processor-manufacturer.
+# added extra code provided by pakt.
+#100603 gamble, any CPU >=2007 can handle acpi-cpufreq, or it will fail to load.
+#101014 improve test for older computers, and fix menu --well no probably not the latter.
+#101114 rerwin: refine usage of dmidecode.
+#170927 mele pcg35 mini-pc, dmidecode works but also outputs: "Invalid entry length (0). DMI table is broken! Stop."
 
-CONF="/etc/cpufreq.conf"
-CPU0="/sys/devices/system/cpu/cpu0/cpufreq"
-
-FLAGEXIT='no'
-
-if [ ! -d /proc/acpi ]; then
+#disable freq scaling for older computers...
+#[ ! -d /proc/acpi ] && FLAGEXIT='yes'
+if [ ! -d /proc/acpi ];then #101114
  FLAGEXIT='yes'
-else
- BIOS_YY=$(dmidecode -s "bios-release-date" 2>/dev/null | grep -vi 'Invalid' | cut -f 3 -d '/' | rev | cut -c 1,2 | rev | tr -dc '0-9')
- if [ -n "$BIOS_YY" ] && [ "$BIOS_YY" -lt 7 ]; then
-  FLAGEXIT='yes'
- fi
+else #170927...
+ [ `dmidecode -s "bios-release-date" | grep -vi 'Invalid' | cut -f 3 -d '/' | rev | cut -c 1,2 | rev` -lt 7 ] && FLAGEXIT='yes' #<2006 100603: <2007 101014
+fi
+if [ "$FLAGEXIT" = "yes" ];then #101014
+# if [ -f /usr/share/applications/cpu_freq.desktop  ];then
+#  rm -f /usr/share/applications/cpu_freq.desktop
+#  fixmenus
+#  #[ "`pidof jwm`" != "" ] && jwm -restart #ideally should do this, but with any luck user will look at this item after next boot.
+# fi
+ exit
 fi
 
-if [ "$FLAGEXIT" = "yes" ]; then
- exit 0
-fi
-
-ensure_cpufreq_driver() {
- ls /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor >/dev/null 2>&1
- if [ $? -ne 0 ]; then
-  modprobe amd_pstate 2>/dev/null || modprobe acpi-cpufreq 2>/dev/null
- fi
-}
-
-# Is $1 in the space-separated list in file $2?
-in_list() {
- [ -r "$2" ] || return 1
- case " $(cat "$2" 2>/dev/null) " in
-  *" $1 "*) return 0 ;;
-  *) return 1 ;;
- esac
-}
-
-save_settings() {
- gov=$(cat "$CPU0/scaling_governor" 2>/dev/null)
- epp=$(cat "$CPU0/energy_performance_preference" 2>/dev/null)
- [ -n "$gov" ] || { echo "No scaling governor found - nothing saved."; return 1; }
- {
-  echo "# Written by start_cpu_freq save - loaded at boot by start_cpu_freq start"
-  echo "GOVERNOR=$gov"
-  [ -n "$epp" ] && echo "EPP=$epp"
- } > "$CONF"
- echo "Saved governor '$gov'${epp:+ and energy preference '$epp'} to $CONF"
-}
-
-apply_cpufreq_settings() {
- gov="powersave"
- epp="power"
- if [ -r "$CONF" ]; then
-  saved_gov=$(sed -n 's/^GOVERNOR=//p' "$CONF" | head -n 1)
-  saved_epp=$(sed -n 's/^EPP=//p' "$CONF" | head -n 1)
-  # Use the saved governor only if this driver actually offers it.
-  # This makes the script work with any scheduling driver:
-  # intel_pstate offers performance/powersave, amd-pstate-epp and
-  # acpi-cpufreq offer their own lists.
-  if [ -n "$saved_gov" ] && in_list "$saved_gov" "$CPU0/scaling_available_governors"; then
-   gov="$saved_gov"
-  fi
-  if [ -n "$saved_epp" ] && in_list "$saved_epp" "$CPU0/energy_performance_available_preferences"; then
-   epp="$saved_epp"
-  fi
-  saved_up=$(sed -n 's/^UP_THRESHOLD=//p' "$CONF" | head -n 1)
- fi
-
- for CPU_DIR in /sys/devices/system/cpu/cpu[0-9]*/cpufreq; do
-  [ -d "$CPU_DIR" ] || continue
-
-  if [ -w "$CPU_DIR/scaling_governor" ]; then
-   echo "$gov" > "$CPU_DIR/scaling_governor" 2>/dev/null
-  fi
-
-  if [ -w "$CPU_DIR/energy_performance_preference" ]; then
-   echo "$epp" > "$CPU_DIR/energy_performance_preference" 2>/dev/null
-  fi
- done
-
- # ondemand responsiveness saved by wcpufreq, if any.
- if [ "$gov" = "ondemand" ] && [ -n "$saved_up" ]; then
-  for UP_FILE in /sys/devices/system/cpu/cpufreq/ondemand/up_threshold \
-                 /sys/devices/system/cpu/cpu[0-9]*/cpufreq/ondemand/up_threshold; do
-   [ -w "$UP_FILE" ] && echo "$saved_up" > "$UP_FILE" 2>/dev/null
-  done
- fi
-}
-
-run_autotune() {
- if command -v powertop >/dev/null 2>&1; then
-  powertop --auto-tune >/dev/null 2>&1
- elif command -v powerto >/dev/null 2>&1; then
-  powerto --auto-tune >/dev/null 2>&1
- fi
-}
+#INTEL='p4-clockmod speedstep-centrino speedstep-ich'
+#VIA='longhaul e_powersaver'
+#CYRIX='gx-suspmod'
+FREQMODS="acpi-cpufreq"
 
 case "$1" in
  start)
-  ensure_cpufreq_driver
-  apply_cpufreq_settings
-  run_autotune
-  ;;
- save)
-  ensure_cpufreq_driver
-  save_settings
-  ;;
- stop)
-  :
-  ;;
- restart|reload)
-  "$0" start
-  ;;
- status)
-  cat "$CPU0/scaling_driver" 2>/dev/null
-  cat "$CPU0/scaling_governor" 2>/dev/null
-  cat "$CPU0/energy_performance_preference" 2>/dev/null
-  [ -r "$CONF" ] && cat "$CONF"
-  ;;
- *)
-  echo "Usage: $0 {start|save|stop|restart|status}"
-  ;;
+  #CPUMAN="`dmidecode -s 'processor-manufacturer' | tr '[A-Z]' '[a-z]' | cut -f 1 -d ' '`"
+  #case $CPUMAN in
+  # intel) FREQMODS="${INTEL} acpi-cpufreq" ;;
+  # via)   FREQMODS="${VIA} acpi-cpufreq" ;;
+  # cyrix) FREQMODS="${CYRIX} acpi-cpufreq" ;;
+  #esac
+  for ONEMOD in $FREQMODS
+  do
+   modprobe $ONEMOD
+   if [ $? -eq 0 ];then
+    modprobe cpufreq_ondemand
+    if [ $? -eq 0 ];then
+     for CPUNUM in `ls -1 /sys/devices/system/cpu/ | grep 'cpu[0-9]' | tr '\n' ' '`
+     do
+      echo ondemand >/sys/devices/system/cpu/$CPUNUM/cpufreq/scaling_governor
+     done
+     #echo  > /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq
+     #echo  > /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq
+     #echo  > /sys/devices/system/cpu/cpu1/cpufreq/scaling_min_freq
+     #echo  > /sys/devices/system/cpu/cpu1/cpufreq/scaling_max_freq
+     break
+    else
+     rmmod $ONEMOD
+    fi
+   fi
+  done
+ ;;
 esac
+
